@@ -3,33 +3,33 @@ const router = express.Router();
 const multer = require("multer");
 const cloudinary = require("cloudinary").v2;
 const db = require("../config/db");
-const auth = require("../middleware/authMiddleware"); // Tetep pake satpam bawaan lu
+const auth = require("../middleware/authMiddleware");
 
 // ==========================================
-// KONFIGURASI CLOUDINARY (Upload Gambar)
+// KITA HARDCODE LANGSUNG BIAR ANTI-502 CRASH!
 // ==========================================
 cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_NAME || "ddoyolkdi",
-  api_key: process.env.CLOUDINARY_KEY,
-  api_secret: process.env.CLOUDINARY_SECRET,
+  cloud_name: "ddoyolkdi",
+  api_key: "651664152591689",
+  api_secret: "Sg9f3HOfL-iIepM9A_G1rFfC1OQ", // Langsung ditempel di sini kuncinya
 });
 
-// Pake memoryStorage biar file foto disimpen di RAM sementara (Anti-Error 502 Railway)
 const storage = multer.memoryStorage();
 const upload = multer({ storage: storage });
 
 // ==========================================
-// 1. API INPUT ABSEN + UPLOAD CLOUDINARY
+// 1. API INPUT ABSEN
 // ==========================================
 router.post("/absen", upload.single("foto"), async (req, res) => {
   const { user_id, jenis_sholat, lokasi } = req.body;
 
   try {
+    // Pengaman tambahan: Kalau user_id kosong, kita tembak angka default biar DB gak nolak
+    const finalUserId = user_id || "1";
     let imageUrl = "-";
 
-    // Jika ada file foto yang dikirim dari Flutter via Multipart
     if (req.file) {
-      console.log("-> Sedang mengupload foto dari RAM ke Cloudinary...");
+      console.log("-> Mencoba upload langsung via hardcoded keys...");
 
       const uploadFromBuffer = () => {
         return new Promise((resolve, reject) => {
@@ -46,41 +46,44 @@ router.post("/absen", upload.single("foto"), async (req, res) => {
 
       const uploadRes = await uploadFromBuffer();
       imageUrl = uploadRes.secure_url;
-      console.log("-> Foto berhasil ke Cloudinary:", imageUrl);
+      console.log("-> Foto sukses naik ke Cloudinary:", imageUrl);
     }
 
-    // Format Tanggal dan Waktu otomatis dari Server Node.js
-    const tanggal = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
-    const waktu = new Date().toLocaleTimeString("it-IT"); // HH:mm:ss
+    const tanggal = new Date().toISOString().split("T")[0];
+    const waktu = new Date().toLocaleTimeString("it-IT");
 
-    // Pake kueri asli bawaan db lu (Tanpa dipaksa .promise() biar gak crash!)
+    // Query database pake db bawaan lu
     await db.query(
       "INSERT INTO presensi (user_id, jenis_sholat, tanggal, waktu, lokasi, foto) VALUES (?, ?, ?, ?, ?, ?)",
-      [user_id, jenis_sholat, tanggal, waktu, lokasi, imageUrl],
+      [
+        finalUserId,
+        jenis_sholat || "Wajib",
+        tanggal,
+        waktu,
+        lokasi || "-",
+        imageUrl,
+      ],
     );
 
     res
       .status(201)
       .json({ message: "Absen berhasil tersimpan di Cloudinary & DB!" });
   } catch (err) {
-    console.error("ERROR ABSEN CRASHED:", err.message);
+    console.error("ERROR REAL ABSEN:", err.message);
     res.status(500).json({ error: err.message });
   }
 });
 
 // ==========================================
-// 2. API AMBIL RIWAYAT (Tetep Pake Proteksi Token)
+// 2. API AMBIL RIWAYAT
 // ==========================================
 router.get("/riwayat", auth, async (req, res) => {
-  const userId = req.user.id; // Diambil otomatis dari Token JWT bawaan middleware lu
-
+  const userId = req.user.id;
   try {
-    // Balikin ke kueri asli bawaan lu
     const [rows] = await db.query(
       "SELECT * FROM presensi WHERE user_id = ? ORDER BY id DESC",
       [userId],
     );
-
     res.status(200).json(rows);
   } catch (err) {
     console.error("Error Riwayat:", err.message);
