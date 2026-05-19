@@ -2,16 +2,20 @@ const express = require("express");
 const router = express.Router();
 const cloudinary = require("cloudinary").v2;
 
-// 1. KONFIGURASI CLOUDINARY (HARDCODED AMAN)
+// ==========================================
+// 1. KONFIGURASI CLOUDINARY (ANTI-INVALID API KEY)
+// ==========================================
 cloudinary.config({
   cloud_name: "ddoyolkdi",
-  api_key: "651664152591689",
-  api_secret: "Sg9f3HOfL-iIepM9A_G1rFfC1OQ",
+  api_key: String("651664152591689"), // Dipaksa jadi String murni biar gak dianggap number
+  api_secret: String("Sg9f3HOfL-iIepM9A_G1rFfC1OQ"), // Dipaksa jadi String murni
 });
 
 // NOTE: Multer storage dihapus dari route ini karena kita kirim lewat req.body JSON teks biasa!
 
-// 2. ROUTE PRESENSI ABSEN (VERSI JSON BASE64 - ANTI 502)
+// ==========================================
+// 2. ROUTE PRESENSI ABSEN (VERSI JSON BASE64)
+// ==========================================
 router.post("/absen", async (req, res) => {
   console.log("=== [START] REQUEST ABSEN BASE64 MASUK DARI FLUTTER ===");
 
@@ -29,20 +33,20 @@ router.post("/absen", async (req, res) => {
         "-> Mendeteksi string Base64, mencoba tembak ke Cloudinary...",
       );
       try {
-        // Cloudinary otomatis bisa membaca string base64 dengan ditambahkan prefix data URI
-        const formatBase64 = `data:image/jpeg;base64,${foto_base64}`;
+        // Sterilisasi string base64 dari spasi tak terlihat
+        const cleanBase64 = foto_base64.replace(/\s/g, "");
+        const formatBase64 = `data:image/jpeg;base64,${cleanBase64}`;
 
-        // SELESAI: Menghubungkan langsung dengan sholatku_preset berstatus Unsigned lu!
         const uploadRes = await cloudinary.uploader.upload(formatBase64, {
           folder: "sholatku_presensi",
-          upload_preset: "sholatku_preset", // Kuncian anti-tanda tangan digital
+          upload_preset: "sholatku_preset", // Preset Unsigned lu
         });
 
         imageUrl = uploadRes.secure_url;
         console.log("-> [SUKSES CLOUDINARY] Link URL:", imageUrl);
       } catch (cloudErr) {
         console.error("-> [GAGAL CLOUDINARY]:", cloudErr.message);
-        imageUrl = "-"; // Set default biar proses ke database tetep lanjut kalau cloud trouble
+        imageUrl = "-"; // Set default biar proses ke database tetep lanjut
       }
     } else {
       console.log("-> [WARNING] Tidak ada string foto_base64 yang diterima!");
