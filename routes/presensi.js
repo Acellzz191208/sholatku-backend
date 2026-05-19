@@ -2,18 +2,19 @@ const express = require("express");
 const router = express.Router();
 const multer = require("multer");
 const cloudinary = require("cloudinary").v2;
-const db = require("../config/db");
-const auth = require("../middleware/authMiddleware");
+const db = require("../config/db"); // Menggunakan db.js bawaan lu
+const auth = require("../middleware/authMiddleware"); // Tetep dipasang buat /riwayat
 
 // ==========================================
-// KITA HARDCODE LANGSUNG BIAR ANTI-502 CRASH!
+// KONFIGURASI CLOUDINARY (HARDCODED)
 // ==========================================
 cloudinary.config({
   cloud_name: "ddoyolkdi",
   api_key: "651664152591689",
-  api_secret: "Sg9f3HOfL-iIepM9A_G1rFfC1OQ", // Langsung ditempel di sini kuncinya
+  api_secret: "Sg9f3HOfL-iIepM9A_G1rFfC1OQ",
 });
 
+// Pake memoryStorage biar file foto disimpen di RAM sementara (Anti-Error 502)
 const storage = multer.memoryStorage();
 const upload = multer({ storage: storage });
 
@@ -24,12 +25,13 @@ router.post("/absen", upload.single("foto"), async (req, res) => {
   const { user_id, jenis_sholat, lokasi } = req.body;
 
   try {
-    // Pengaman tambahan: Kalau user_id kosong, kita tembak angka default biar DB gak nolak
+    // Jalur pengaman: Kalau user_id dari Flutter kosong, kasih nilai default "1" biar DB gak nolak
     const finalUserId = user_id || "1";
     let imageUrl = "-";
 
+    // Proses upload ke Cloudinary jika ada file foto dari HP
     if (req.file) {
-      console.log("-> Mencoba upload langsung via hardcoded keys...");
+      console.log("-> Memulai upload foto dari RAM ke Cloudinary...");
 
       const uploadFromBuffer = () => {
         return new Promise((resolve, reject) => {
@@ -46,13 +48,13 @@ router.post("/absen", upload.single("foto"), async (req, res) => {
 
       const uploadRes = await uploadFromBuffer();
       imageUrl = uploadRes.secure_url;
-      console.log("-> Foto sukses naik ke Cloudinary:", imageUrl);
+      console.log("-> Upload sukses! URL Gambar:", imageUrl);
     }
 
-    const tanggal = new Date().toISOString().split("T")[0];
-    const waktu = new Date().toLocaleTimeString("it-IT");
+    const tanggal = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
+    const waktu = new Date().toLocaleTimeString("it-IT"); // HH:mm:ss
 
-    // Query database pake db bawaan lu
+    // KARENA db.js LU UDAH .promise(), DI SINI LANGSUNG db.query(...) AJA BIAR GAK CRASH!
     await db.query(
       "INSERT INTO presensi (user_id, jenis_sholat, tanggal, waktu, lokasi, foto) VALUES (?, ?, ?, ?, ?, ?)",
       [
@@ -69,7 +71,7 @@ router.post("/absen", upload.single("foto"), async (req, res) => {
       .status(201)
       .json({ message: "Absen berhasil tersimpan di Cloudinary & DB!" });
   } catch (err) {
-    console.error("ERROR REAL ABSEN:", err.message);
+    console.error("-> ERROR PADA ROUTE ABSEN:", err.message);
     res.status(500).json({ error: err.message });
   }
 });
@@ -80,6 +82,7 @@ router.post("/absen", upload.single("foto"), async (req, res) => {
 router.get("/riwayat", auth, async (req, res) => {
   const userId = req.user.id;
   try {
+    // Langsung db.query tanpa .promise() ganda
     const [rows] = await db.query(
       "SELECT * FROM presensi WHERE user_id = ? ORDER BY id DESC",
       [userId],
