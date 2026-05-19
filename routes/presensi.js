@@ -1,49 +1,51 @@
 const express = require("express");
 const router = express.Router();
+const multer = require("multer");
 const cloudinary = require("cloudinary").v2;
 const db = require("../config/db");
 const auth = require("../middleware/authMiddleware");
 
-// SANGAT PENTING: Set limit gede di level router biar teks gambar Base64 gak ditolak Express
-router.use(express.json({ limit: "50mb" }));
-router.use(express.urlencoded({ limit: "50mb", extended: true }));
-
-// Konfigurasi Cloudinary tetep hardcoded aman
+// ==========================================
+// KONFIGURASI CLOUDINARY (HARDCODED)
+// ==========================================
 cloudinary.config({
   cloud_name: "ddoyolkdi",
   api_key: "651664152591689",
   api_secret: "Sg9f3HOfL-iIepM9A_G1rFfC1OQ",
 });
 
+// Pake diskStorage ke folder /tmp biar RAM Railway lu gak meledak!
+const storage = multer.diskStorage({
+  filename: function (req, file, cb) {
+    cb(null, Date.now() + "-" + file.originalname);
+  },
+});
+const upload = multer({ storage: storage });
+
 // ==========================================
-// 1. API INPUT ABSEN (MURNI JSON BASE64, TANPA MULTER)
+// 1. API INPUT ABSEN (MULTIPART FOTO ASLI)
 // ==========================================
-router.post("/absen", async (req, res) => {
-  // Kita terima teks foto (Base64) langsung dari body JSON biasa
-  const { user_id, jenis_sholat, lokasi, foto } = req.body;
+router.post("/absen", upload.single("foto"), async (req, res) => {
+  const { user_id, jenis_sholat, lokasi } = req.body;
 
   try {
     const finalUserId = user_id || "1";
     let imageUrl = "-";
 
-    // Jika ada string foto Base64 yang dikirim dari Flutter
-    if (foto && foto !== "-") {
-      console.log("-> Menerima string Base64, mencoba upload ke Cloudinary...");
-
-      // Upload langsung pake string data Base64 bawaan Cloudinary SDK
-      const uploadRes = await cloudinary.uploader.upload(
-        `data:image/jpeg;base64,${foto}`,
-        { folder: "sholatku_presensi" },
-      );
-
+    // Proses upload ke Cloudinary dari file fisik lokal server
+    if (req.file) {
+      console.log("-> Memproses upload file fisik ke Cloudinary...");
+      const uploadRes = await cloudinary.uploader.upload(req.file.path, {
+        folder: "sholatku_presensi",
+      });
       imageUrl = uploadRes.secure_url;
-      console.log("-> Upload sukses! URL Cloudinary:", imageUrl);
+      console.log("-> Upload sukses! URL Gambar:", imageUrl);
     }
 
-    const tanggal = new Date().toISOString().split("T")[0];
-    const waktu = new Date().toLocaleTimeString("it-IT");
+    const tanggal = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
+    const waktu = new Date().toLocaleTimeString("it-IT"); // HH:mm:ss
 
-    // Masukin data ke MySQL pake db bawaan lu yang udah berbentuk .promise()
+    // Menggunakan pool.promise() bawaan db.js lu langsung tanpa .promise() ganda
     await db.query(
       "INSERT INTO presensi (user_id, jenis_sholat, tanggal, waktu, lokasi, foto) VALUES (?, ?, ?, ?, ?, ?)",
       [
@@ -56,10 +58,14 @@ router.post("/absen", async (req, res) => {
       ],
     );
 
-    res.status(201).json({ message: "Absen sukses pake trik Base64!" });
+    res.status(201).json({
+      status: "success",
+      message: "Absen berhasil tersimpan di Cloudinary & DB!",
+      url: imageUrl,
+    });
   } catch (err) {
-    console.error("-> ERROR PADA ROUTE ABSEN BASE64:", err.message);
-    res.status(500).json({ error: err.message });
+    console.error("-> ERROR PADA ROUTE ABSEN:", err.message);
+    res.status(500).json({ status: "error", error: err.message });
   }
 });
 
