@@ -9,7 +9,7 @@ const auth = require("../middleware/authMiddleware"); // Tetep pake satpam bawaa
 // KONFIGURASI CLOUDINARY (Upload Gambar)
 // ==========================================
 cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_NAME || "ddoyolkdi", // Otomatis pake cloud name lu
+  cloud_name: process.env.CLOUDINARY_NAME || "ddoyolkdi",
   api_key: process.env.CLOUDINARY_KEY,
   api_secret: process.env.CLOUDINARY_SECRET,
 });
@@ -21,7 +21,6 @@ const upload = multer({ storage: storage });
 // ==========================================
 // 1. API INPUT ABSEN + UPLOAD CLOUDINARY
 // ==========================================
-// NOTED: Kalau dari Flutter pake MultipartRequest, pastikan 'user_id' dikirim di body request ya Xl!
 router.post("/absen", upload.single("foto"), async (req, res) => {
   const { user_id, jenis_sholat, lokasi } = req.body;
 
@@ -54,15 +53,11 @@ router.post("/absen", upload.single("foto"), async (req, res) => {
     const tanggal = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
     const waktu = new Date().toLocaleTimeString("it-IT"); // HH:mm:ss
 
-    // Masukin data lengkap (termasuk link URL foto Cloudinary) ke MySQL
-    // Kita pake global.db karena di server.js lu pakenya global.db, atau pake variabel db bawaan lu (dua-duanya aman)
-    const database = global.db || db;
-    await database
-      .promise()
-      .query(
-        "INSERT INTO presensi (user_id, jenis_sholat, tanggal, waktu, lokasi, foto) VALUES (?, ?, ?, ?, ?, ?)",
-        [user_id, jenis_sholat, tanggal, waktu, lokasi, imageUrl],
-      );
+    // Pake kueri asli bawaan db lu (Tanpa dipaksa .promise() biar gak crash!)
+    await db.query(
+      "INSERT INTO presensi (user_id, jenis_sholat, tanggal, waktu, lokasi, foto) VALUES (?, ?, ?, ?, ?, ?)",
+      [user_id, jenis_sholat, tanggal, waktu, lokasi, imageUrl],
+    );
 
     res
       .status(201)
@@ -80,12 +75,11 @@ router.get("/riwayat", auth, async (req, res) => {
   const userId = req.user.id; // Diambil otomatis dari Token JWT bawaan middleware lu
 
   try {
-    const database = global.db || db;
-    const [rows] = await database
-      .promise()
-      .query("SELECT * FROM presensi WHERE user_id = ? ORDER BY id DESC", [
-        userId,
-      ]);
+    // Balikin ke kueri asli bawaan lu
+    const [rows] = await db.query(
+      "SELECT * FROM presensi WHERE user_id = ? ORDER BY id DESC",
+      [userId],
+    );
 
     res.status(200).json(rows);
   } catch (err) {
