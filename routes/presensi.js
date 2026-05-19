@@ -14,48 +14,62 @@ cloudinary.config({
   api_secret: "Sg9f3HOfL-iIepM9A_G1rFfC1OQ",
 });
 
-// Pake diskStorage ke folder /tmp biar RAM Railway lu gak meledak!
-const storage = multer.diskStorage({
-  filename: function (req, file, cb) {
-    cb(null, Date.now() + "-" + file.originalname);
-  },
-});
+// FIXED: Pakai memoryStorage biar file langsung dibaca sebagai buffer di RAM.
+// Tidak akan crash gara-gara masalah nulis file ke folder Railway!
+const storage = multer.memoryStorage();
 const upload = multer({ storage: storage });
 
 // ==========================================
-// 1. API INPUT ABSEN (MULTIPART FOTO ASLI)
+// 1. API INPUT ABSEN (MULTIPART BUFFER RAM)
 // ==========================================
 router.post("/absen", upload.single("foto"), async (req, res) => {
-  const { user_id, jenis_sholat, lokasi } = req.body;
+  // FIX: Kita tangkap req.body.jenis karena dari Flutter dikirimnya pakai nama field 'jenis'
+  const { user_id, jenis_sholat, jenis, lokasi } = req.body;
 
   try {
     const finalUserId = user_id || "1";
+    const sholatDipilih = jenis || jenis_sholat || "Wajib";
     let imageUrl = "-";
 
-    // Proses upload ke Cloudinary dari file fisik lokal server
+    // Proses upload ke Cloudinary menggunakan upload_stream untuk data dari RAM buffer
     if (req.file) {
-      console.log("-> Memproses upload file fisik ke Cloudinary...");
-      const uploadRes = await cloudinary.uploader.upload(req.file.path, {
-        folder: "sholatku_presensi",
-      });
+      console.log("-> Memproses upload buffer RAM ke Cloudinary...");
+
+      const uploadFromBuffer = () => {
+        return new Promise((resolve, reject) => {
+          const stream = cloudinary.uploader.upload_stream(
+            { folder: "sholatku_presensi" },
+            (error, result) => {
+              if (error) return reject(error);
+              resolve(result);
+            },
+          );
+          stream.end(req.file.buffer);
+        });
+      };
+
+      const uploadRes = await uploadFromBuffer();
       imageUrl = uploadRes.secure_url;
-      console.log("-> Upload sukses! URL Gambar:", imageUrl);
+      console.log("-> Upload Cloudinary Sukses Nyata! URL:", imageUrl);
     }
 
-    const tanggal = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
-    const waktu = new Date().toLocaleTimeString("it-IT"); // HH:mm:ss
+    // Atur timezone lokal Indonesia barat (WIB) biar jamnya sinkron di server cloud
+    const d = new Date();
+    const runtimeWIB = new Date(
+      d.toLocaleString("en-US", { timeZone: "Asia/Jakarta" }),
+    );
 
-    // Menggunakan pool.promise() bawaan db.js lu langsung tanpa .promise() ganda
+    const tanggal = runtimeWIB.toISOString().split("T")[0]; // YYYY-MM-DD
+    const waktu = runtimeWIB.toTimeString().split(" ")[0]; // HH:mm:ss
+
+    console.log(
+      `-> Menyimpan ke DB: Sholat=${sholatDipilih}, Lokasi=${lokasi}`,
+    );
+
+    // Eksekusi Query ke Database MySQL Railway
     await db.query(
       "INSERT INTO presensi (user_id, jenis_sholat, tanggal, waktu, lokasi, foto) VALUES (?, ?, ?, ?, ?, ?)",
-      [
-        finalUserId,
-        jenis_sholat || "Wajib",
-        tanggal,
-        waktu,
-        lokasi || "-",
-        imageUrl,
-      ],
+      [finalUserId, sholatDipilih, tanggal, waktu, lokasi || "-", imageUrl],
     );
 
     res.status(201).json({
