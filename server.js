@@ -1,89 +1,55 @@
 const express = require("express");
-const router = express.Router();
-const multer = require("multer");
-const cloudinary = require("cloudinary").v2;
+const app = express();
+const mysql = require("mysql2");
+require("dotenv").config();
+
+// Middleware wajib untuk membaca JSON teks biasa (Penting buat Base64!)
+app.use(express.json({ limit: "50mb" }));
+app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
 // ==========================================
-// 1. KONFIGURASI CLOUDINARY (FIXED HARDCODED)
+// 1. DATABASE CONNECTION POOL SETUP
 // ==========================================
-cloudinary.config({
-  cloud_name: "ddoyolkdi",
-  api_key: "651664152591689",
-  api_secret: "Sg9f3HOfL-iIepM9A_G1rFfC1OQ",
+const pool = mysql.createPool({
+  host: process.env.DB_HOST,
+  user: process.env.DB_USER,
+  password: process.env.DB_PASS,
+  database: process.env.DB_NAME,
+  waitForConnections: true,
+  connectionLimit: 10,
+  queueLimit: 0,
 });
 
-// FIXED: Ubah ke memoryStorage biar ga crash nulis folder fisik di Railway!
-const storage = multer.memoryStorage();
-const upload = multer({ storage: storage });
+// Daftarkan ke global.db supaya dibaca oleh auth.js dan presensi.js
+global.db = pool;
 
-// ==========================================
-// 2. ROUTE PRESENSI ABSEN (URL: /api/presensi/absen)
-// ==========================================
-router.post("/absen", upload.single("foto"), async (req, res) => {
-  console.log("=== [START] REQUEST ABSEN MASUK ===");
-  console.log("Data Body:", req.body);
-
-  // Tangkap 'jenis' dari Flutter (karena Flutter ngirim key 'jenis' di request-nya)
-  const { user_id, jenis_sholat, jenis, lokasi } = req.body;
-
-  try {
-    const finalUserId = user_id || "1";
-    const sholatDipilih = jenis || jenis_sholat || "Wajib";
-    let imageUrl = "-";
-
-    // Jika ada file foto yang dikirim dari Flutter (Sekarang dibaca dari RAM)
-    if (req.file) {
-      console.log("-> Memproses upload buffer RAM ke Cloudinary...");
-      try {
-        const uploadFromBuffer = () => {
-          return new Promise((resolve, reject) => {
-            const stream = cloudinary.uploader.upload_stream(
-              { folder: "sholatku_presensi" },
-              (error, result) => {
-                if (error) return reject(error);
-                resolve(result);
-              },
-            );
-            stream.end(req.file.buffer); // Kirim data dari RAM
-          });
-        };
-
-        const uploadRes = await uploadFromBuffer();
-        imageUrl = uploadRes.secure_url;
-        console.log(
-          "-> [SUKSES] Foto berhasil diupload ke Cloudinary:",
-          imageUrl,
-        );
-      } catch (cloudErr) {
-        console.error("-> [GAGAL] Cloudinary Upload Error:", cloudErr.message);
-        // Tetap lanjut biar ga memicu 502, gambar otomatis diset "-"
-      }
-    } else {
-      console.log("-> [WARNING] Gak ada file foto yang diterima backend!");
-    }
-
-    console.log("-> Mencoba insert ke MySQL...");
-    const sql =
-      "INSERT INTO presensi (user_id, jenis_sholat, lokasi, foto, tanggal, waktu) VALUES (?, ?, ?, ?, CURRENT_DATE, CURRENT_TIME)";
-
-    // Pastikan global.db lu udah bener-bener aktif terhubung
-    await global.db
-      .promise()
-      .query(sql, [finalUserId, sholatDipilih, lokasi || "-", imageUrl]);
-
-    console.log("=== [END] ABSEN BERHASIL DISIMPAN ===");
-    res.status(201).json({
-      status: "success",
-      message: "Presensi berhasil disimpan ke Cloudinary & DB!",
-      url: imageUrl,
-    });
-  } catch (err) {
-    console.error(
-      "-> [CRITICAL ERROR] Gagal total di Route Absen:",
-      err.message,
-    );
-    res.status(500).json({ status: "error", message: err.message });
+console.log("-> Mencoba menguji koneksi database MySQL...");
+pool.query("SELECT 1", (err) => {
+  if (err) {
+    console.error("❌ GAGAL KONEK MYSQL JIR:", err.message);
+  } else {
+    console.log("✅ DATABASE MYSQL BERHASIL TERKONEKSI NYATA!");
   }
 });
 
-module.exports = router;
+// ==========================================
+// 2. REGISTRASI ROUTER API
+// ==========================================
+const authRouter = require("./auth"); // sesuaikan path jika ada di folder routes
+const presensiRouter = require("./presensi"); // memanggil presensi.js versi Base64
+
+app.use("/api/auth", authRouter);
+app.use("/api/presensi", presensiRouter);
+
+// Test Endpoint Utama
+app.get("/", (req, res) => {
+  res.send("🚀 Server SholatKu Running Normal!");
+});
+
+// ==========================================
+// 3. START SERVER (WAJIB DINAMIS PORT RAILWAY)
+// ==========================================
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, "0.0.0.0", () => {
+  console.log(`🚀 SERVER NYALA ABADI DI PORT: ${PORT}`);
+});
