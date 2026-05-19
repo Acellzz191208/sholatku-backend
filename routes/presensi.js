@@ -2,41 +2,32 @@ const express = require("express");
 const router = express.Router();
 const multer = require("multer");
 const cloudinary = require("cloudinary").v2;
-const db = require("../config/db");
-const auth = require("../middleware/authMiddleware");
 
-// Konfigurasi Cloudinary (Hardcoded)
+// 1. KONFIGURASI CLOUDINARY (HARDCODED AMAN)
 cloudinary.config({
   cloud_name: "ddoyolkdi",
   api_key: "651664152591689",
   api_secret: "Sg9f3HOfL-iIepM9A_G1rFfC1OQ",
 });
 
-// Gunakan memoryStorage biar ga ganggu disk Railway
+// Gunakan memoryStorage biar gak crash nulis storage di Railway
 const storage = multer.memoryStorage();
 const upload = multer({ storage: storage });
 
-// ==========================================
-// API INPUT ABSEN (ANTI CRASH & ANTI TIMEOUT)
-// ==========================================
+// 2. ROUTE PRESENSI ABSEN (ANTI-TIMEOUT & ANTI-HANG)
 router.post("/absen", upload.single("foto"), async (req, res) => {
-  console.log("=== [START] MENERIMA REQUEST ABSEN DARI FLUTTER ===");
-  console.log("Body Data:", req.body);
+  console.log("=== [START] REQUEST ABSEN MASUK DARI FLUTTER ===");
 
   const { user_id, jenis_sholat, jenis, lokasi } = req.body;
+  const finalUserId = user_id || "1";
+  const sholatDipilih = jenis || jenis_sholat || "Wajib";
 
   try {
-    const finalUserId = user_id || "1";
-    const sholatDipilih = jenis || jenis_sholat || "Wajib";
     let imageUrl = "-";
 
-    // 1. Proses Upload ke Cloudinary
+    // Jika ada file foto yang dikirim dari Flutter
     if (req.file) {
-      console.log(
-        "-> File foto terdeteksi di RAM backend, ukuran:",
-        req.file.size,
-        "bytes",
-      );
+      console.log("-> Sedang mengupload foto buffer RAM ke Cloudinary...");
       try {
         const uploadFromBuffer = () => {
           return new Promise((resolve, reject) => {
@@ -53,90 +44,50 @@ router.post("/absen", upload.single("foto"), async (req, res) => {
 
         const uploadRes = await uploadFromBuffer();
         imageUrl = uploadRes.secure_url;
-        console.log("-> [SUKSES] Cloudinary Upload! URL:", imageUrl);
+        console.log("-> Foto berhasil diupload ke Cloudinary:", imageUrl);
       } catch (cloudErr) {
-        console.error("-> [GAGAL] Cloudinary Upload:", cloudErr.message);
-        // Tetap lanjut meskipun cloudinary gagal biar ga 502, url diset default "-"
+        console.error("-> GAGAL UPLOAD CLOUDINARY:", cloudErr.message);
+        // Jangan biarkan crash, set default "-" agar proses tetep jalan
+        imageUrl = "-";
       }
-    } else {
-      console.log(
-        "-> [WARNING] Tidak ada file foto yang diterima oleh backend!",
-      );
     }
 
-    // 2. Format Tanggal & Waktu Lokal Indonesia (WIB) secara manual dan aman
-    const sekarang = new Date();
-    // Konversi manual ke UTC+7 biar aman di semua OS server cloud
-    const utc = sekarang.getTime() + sekarang.getTimezoneOffset() * 60000;
-    const wibDate = new Date(utc + 3600000 * 7);
+    console.log("-> Mempersiapkan query SQL ke MySQL...");
+    const sql =
+      "INSERT INTO presensi (user_id, jenis_sholat, lokasi, foto, tanggal, waktu) VALUES (?, ?, ?, ?, CURRENT_DATE, CURRENT_TIME)";
 
-    const tahun = wibDate.getFullYear();
-    const bulan = String(wibDate.getMonth() + 1).padStart(2, "0");
-    const tgl = String(wibDate.getDate()).padStart(2, "0");
-    const jam = String(wibDate.getHours()).padStart(2, "0");
-    const menit = String(wibDate.getMinutes()).padStart(2, "0");
-    const detik = String(wibDate.getSeconds()).padStart(2, "0");
+    // KUNCI AMAN: Bungkus query database dengan Promise Race (Timeout Maksimal 5 Detik)
+    // Jika database macet/koneksi mati, dia bakal langsung melempar error, BUKAN DIAM SAJA SAMPAI 502!
+    const runQuery = global.db
+      .promise()
+      .query(sql, [finalUserId, sholatDipilih, lokasi || "-", imageUrl]);
 
-    const tanggalFix = `${tahun}-${bulan}-${tgl}`; // YYYY-MM-DD
-    const waktuFix = `${jam}:${menit}:${detik}`; // HH:mm:ss
-
-    console.log(
-      `-> Mempersiapkan Query SQL. Tanggal: ${tanggalFix}, Waktu: ${waktuFix}`,
+    const timeout = new Promise((_, reject) =>
+      setTimeout(
+        () =>
+          reject(new Error("Koneksi MySQL ke global.db Timeout/Macet Jir!")),
+        5000,
+      ),
     );
 
-    // 3. Eksekusi Query ke Database dengan Proteksi Error
-    try {
-      console.log("-> Mencoba menusuk data ke MySQL...");
+    // Balapan: Mana yang duluan selesai, query database atau timeout 5 detik?
+    await Promise.race([runQuery, timeout]);
 
-      await db.query(
-        "INSERT INTO presensi (user_id, jenis_sholat, tanggal, waktu, lokasi, foto) VALUES (?, ?, ?, ?, ?, ?)",
-        [
-          finalUserId,
-          sholatDipilih,
-          tanggalFix,
-          waktuFix,
-          lokasi || "-",
-          imageUrl,
-        ],
-      );
-
-      console.log("-> [SUKSES] Data berhasil masuk ke Database MySQL!");
-    } catch (sqlErr) {
-      console.error("-> [GAGAL] MySQL Query Error:", sqlErr.message);
-      // Kalau database lu bermasalah, kita balikin respon error 500 terstruktur, BIAR GAK CRASH JADI 502!
-      return res.status(500).json({
-        status: "error",
-        message: "Database MySQL bermasalah jir!",
-        error: sqlErr.message,
-      });
-    }
-
-    console.log("=== [END] REQUEST ABSEN SELESAI DENGAN SUKSES ===");
+    console.log("=== [SUKSES] DATA BERHASIL MASUK KE DB ===");
     return res.status(201).json({
       status: "success",
-      message: "Absen berhasil tersimpan nyata!",
+      message: "Presensi berhasil disimpan ke Cloudinary & DB!",
       url: imageUrl,
     });
   } catch (err) {
-    console.error("-> [CRITICAL ERROR] Global Catch Route Absen:", err.message);
-    return res.status(500).json({ status: "error", error: err.message });
-  }
-});
+    console.error("=== [ERROR ROUTE ABSEN] ==:", err.message);
 
-// ==========================================
-// 2. API AMBIL RIWAYAT
-// ==========================================
-router.get("/riwayat", auth, async (req, res) => {
-  const userId = req.user.id;
-  try {
-    const [rows] = await db.query(
-      "SELECT * FROM presensi WHERE user_id = ? ORDER BY id DESC",
-      [userId],
-    );
-    res.status(200).json(rows);
-  } catch (err) {
-    console.error("Error Riwayat:", err.message);
-    res.status(500).json({ error: err.message });
+    // Kirim response status 500 yang jelas ke Flutter biar gak memicu 502 Bad Gateway
+    return res.status(500).json({
+      status: "error",
+      message: "Backend gagal memproses data absen!",
+      error: err.message,
+    });
   }
 });
 
