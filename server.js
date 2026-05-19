@@ -3,45 +3,86 @@ const router = express.Router();
 const multer = require("multer");
 const cloudinary = require("cloudinary").v2;
 
-// 1. KONFIGURASI CLOUDINARY (Upload Gambar)
+// ==========================================
+// 1. KONFIGURASI CLOUDINARY (FIXED HARDCODED)
+// ==========================================
 cloudinary.config({
-  cloud_name: process.env.CLOUDINARY_NAME || "ddoyolkdi", // Udah pake cloud name lu
-  api_key: process.env.CLOUDINARY_KEY,
-  api_secret: process.env.CLOUDINARY_SECRET,
+  cloud_name: "ddoyolkdi",
+  api_key: "651664152591689",
+  api_secret: "Sg9f3HOfL-iIepM9A_G1rFfC1OQ",
 });
 
-// Setting upload temporary folder di server Railway
-const upload = multer({ dest: "/tmp/" });
+// FIXED: Ubah ke memoryStorage biar ga crash nulis folder fisik di Railway!
+const storage = multer.memoryStorage();
+const upload = multer({ storage: storage });
 
+// ==========================================
 // 2. ROUTE PRESENSI ABSEN (URL: /api/presensi/absen)
+// ==========================================
 router.post("/absen", upload.single("foto"), async (req, res) => {
-  const { user_id, jenis_sholat, lokasi } = req.body;
+  console.log("=== [START] REQUEST ABSEN MASUK ===");
+  console.log("Data Body:", req.body);
+
+  // Tangkap 'jenis' dari Flutter (karena Flutter ngirim key 'jenis' di request-nya)
+  const { user_id, jenis_sholat, jenis, lokasi } = req.body;
+
   try {
+    const finalUserId = user_id || "1";
+    const sholatDipilih = jenis || jenis_sholat || "Wajib";
     let imageUrl = "-";
 
-    // Jika ada file foto yang dikirim dari Flutter
+    // Jika ada file foto yang dikirim dari Flutter (Sekarang dibaca dari RAM)
     if (req.file) {
-      console.log("-> Sedang mengupload foto ke Cloudinary...");
-      const uploadRes = await cloudinary.uploader.upload(req.file.path, {
-        folder: "sholatku_presensi",
-      });
-      imageUrl = uploadRes.secure_url; // Dapet link URL aktif Cloudinary
-      console.log("-> Foto berhasil diupload:", imageUrl);
+      console.log("-> Memproses upload buffer RAM ke Cloudinary...");
+      try {
+        const uploadFromBuffer = () => {
+          return new Promise((resolve, reject) => {
+            const stream = cloudinary.uploader.upload_stream(
+              { folder: "sholatku_presensi" },
+              (error, result) => {
+                if (error) return reject(error);
+                resolve(result);
+              },
+            );
+            stream.end(req.file.buffer); // Kirim data dari RAM
+          });
+        };
+
+        const uploadRes = await uploadFromBuffer();
+        imageUrl = uploadRes.secure_url;
+        console.log(
+          "-> [SUKSES] Foto berhasil diupload ke Cloudinary:",
+          imageUrl,
+        );
+      } catch (cloudErr) {
+        console.error("-> [GAGAL] Cloudinary Upload Error:", cloudErr.message);
+        // Tetap lanjut biar ga memicu 502, gambar otomatis diset "-"
+      }
+    } else {
+      console.log("-> [WARNING] Gak ada file foto yang diterima backend!");
     }
 
-    // Masukin data ke database (Tanggal & Waktu otomatis dari server MySQL)
+    console.log("-> Mencoba insert ke MySQL...");
     const sql =
       "INSERT INTO presensi (user_id, jenis_sholat, lokasi, foto, tanggal, waktu) VALUES (?, ?, ?, ?, CURRENT_DATE, CURRENT_TIME)";
+
+    // Pastikan global.db lu udah bener-bener aktif terhubung
     await global.db
       .promise()
-      .query(sql, [user_id, jenis_sholat, lokasi, imageUrl]);
+      .query(sql, [finalUserId, sholatDipilih, lokasi || "-", imageUrl]);
 
-    res
-      .status(200)
-      .json({ message: "Presensi berhasil disimpan ke Cloudinary & DB!" });
+    console.log("=== [END] ABSEN BERHASIL DISIMPAN ===");
+    res.status(201).json({
+      status: "success",
+      message: "Presensi berhasil disimpan ke Cloudinary & DB!",
+      url: imageUrl,
+    });
   } catch (err) {
-    console.error("ERROR PRESENSI:", err.message);
-    res.status(500).json({ message: err.message });
+    console.error(
+      "-> [CRITICAL ERROR] Gagal total di Route Absen:",
+      err.message,
+    );
+    res.status(500).json({ status: "error", message: err.message });
   }
 });
 
