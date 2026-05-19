@@ -32,15 +32,17 @@ router.post("/absen", async (req, res) => {
         // Cloudinary otomatis bisa membaca string base64 dengan ditambahkan prefix data URI
         const formatBase64 = `data:image/jpeg;base64,${foto_base64}`;
 
+        // SELESAI: Menghubungkan langsung dengan sholatku_preset berstatus Unsigned lu!
         const uploadRes = await cloudinary.uploader.upload(formatBase64, {
           folder: "sholatku_presensi",
+          upload_preset: "sholatku_preset", // Kuncian anti-tanda tangan digital
         });
 
         imageUrl = uploadRes.secure_url;
         console.log("-> [SUKSES CLOUDINARY] Link URL:", imageUrl);
       } catch (cloudErr) {
         console.error("-> [GAGAL CLOUDINARY]:", cloudErr.message);
-        imageUrl = "-"; // Set default biar proses ke database tetep lanjut
+        imageUrl = "-"; // Set default biar proses ke database tetep lanjut kalau cloud trouble
       }
     } else {
       console.log("-> [WARNING] Tidak ada string foto_base64 yang diterima!");
