@@ -1,5 +1,4 @@
 const dns = require("dns");
-// FIX PENTING: Paksa pake IPv4 biar gak kena error ENETUNREACH pas kontak Gmail
 dns.setDefaultResultOrder("ipv4first");
 
 const express = require("express");
@@ -9,7 +8,6 @@ require("dotenv").config();
 
 const app = express();
 
-// Konfigurasi Database
 const dbConfig = {
   host: process.env.DB_HOST || "mysql.railway.internal",
   user: process.env.DB_USER || "root",
@@ -18,7 +16,7 @@ const dbConfig = {
   port: process.env.DB_PORT || 57844,
 };
 
-// Pake createPool biar lebih stabil daripada createConnection biasa
+// Pake createPool bego biar gua ga lupa
 const db = mysql.createPool(dbConfig);
 
 // Cek Koneksi
@@ -27,11 +25,10 @@ db.getConnection((err, connection) => {
     console.error("!!! KONEKSI DATABASE GAGAL:", err.message);
   } else {
     console.log("--- DATABASE TERHUBUNG (RAILWAY POOL) ---");
-    connection.release(); // Balikin koneksi ke pool
+    connection.release();
   }
 });
 
-// Masukin ke global biar bisa dipake di routes/auth.js
 global.db = db;
 
 app.use(cors());

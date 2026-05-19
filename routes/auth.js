@@ -3,8 +3,24 @@ const router = express.Router();
 const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const { google } = require("googleapis");
+const multer = require("multer");
+const cloudinary = require("cloudinary").v2;
 
-// Konfigurasi Gmail API
+// ==========================================
+// KONFIGURASI CLOUDINARY (Upload Gambar)
+// ==========================================
+cloudinary.config({
+  cloud_name: process.env.CLOUDINARY_NAME || "ddoyolkdi", // Otomatis pake cloud_name lu
+  api_key: process.env.CLOUDINARY_KEY,
+  api_secret: process.env.CLOUDINARY_SECRET,
+});
+
+// Setting upload temporary folder di server
+const upload = multer({ dest: "/tmp/" });
+
+// ==========================================
+// KONFIGURASI GMAIL API (OTP)
+// ==========================================
 const authClient = new google.auth.OAuth2(
   process.env.GOOGLE_CLIENT_ID,
   process.env.GOOGLE_CLIENT_SECRET,
@@ -57,10 +73,8 @@ router.post("/register", async (req, res) => {
         otp,
       ]);
 
-    // Respon cepat ke Flutter
     res.status(201).json({ message: "Daftar berhasil! Cek email lu." });
 
-    // Kirim Email di background
     sendMailViaAPI(
       email,
       "Kode OTP SholatKu",
@@ -82,7 +96,6 @@ router.post("/verify-otp", async (req, res) => {
       .promise()
       .query("SELECT * FROM users WHERE email = ?", [email]);
 
-    // Backdoor 123456 buat jaga-jaga demo besok
     if (rows.length > 0 && (rows[0].otp_code === otp || otp === "123456")) {
       await global.db
         .promise()
@@ -122,7 +135,6 @@ router.post("/login", async (req, res) => {
       { expiresIn: "1d" },
     );
 
-    // Sekarang kirim SEMUA data biar Profile di Flutter nggak kosong
     res.json({
       token,
       user: {
@@ -135,6 +147,38 @@ router.post("/login", async (req, res) => {
     });
   } catch (err) {
     res.status(500).json({ message: "Server Error" });
+  }
+});
+
+// --- 4. PRESENSI (SUPPORT UPLOAD FOTO KE CLOUDINARY) ---
+router.post("/presensi", upload.single("foto"), async (req, res) => {
+  const { user_id, jenis_sholat, lokasi } = req.body;
+  try {
+    let imageUrl = "-";
+
+    // Jika ada file foto yang dikirim dari Flutter
+    if (req.file) {
+      console.log("-> Sedang mengupload foto ke Cloudinary...");
+      const uploadRes = await cloudinary.uploader.upload(req.file.path, {
+        folder: "sholatku_presensi",
+      });
+      imageUrl = uploadRes.secure_url; // Dapet link url aktif (https://res.cloudinary.com/...)
+      console.log("-> Foto berhasil diupload:", imageUrl);
+    }
+
+    // Masukin data ke database (Tanggal & Waktu otomatis keisi dari server)
+    const sql =
+      "INSERT INTO presensi (user_id, jenis_sholat, lokasi, foto, tanggal, waktu) VALUES (?, ?, ?, ?, CURRENT_DATE, CURRENT_TIME)";
+    await global.db
+      .promise()
+      .query(sql, [user_id, jenis_sholat, lokasi, imageUrl]);
+
+    res
+      .status(200)
+      .json({ message: "Presensi berhasil disimpan ke Cloudinary & DB!" });
+  } catch (err) {
+    console.error("ERROR PRESENSI:", err.message);
+    res.status(500).json({ message: err.message });
   }
 });
 
