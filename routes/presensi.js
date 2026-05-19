@@ -7,8 +7,8 @@ const cloudinary = require("cloudinary").v2;
 // ==========================================
 cloudinary.config({
   cloud_name: "ddoyolkdi",
-  api_key: String("651664152591689"), // Dipaksa jadi String murni biar gak dianggap number
-  api_secret: String("Sg9f3HOfL-iIepM9A_G1rFfC1OQ"), // Dipaksa jadi String murni
+  api_key: "766791443354739", // Langsung pakai kutip biasa, jangan dibungkus String() jir!
+  api_secret: "yrU4VtadcDGQJu7411f9JhQplMY", // Dipaksa jadi String murni
 });
 
 // NOTE: Multer storage dihapus dari route ini karena kita kirim lewat req.body JSON teks biasa!
