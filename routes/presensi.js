@@ -3,7 +3,7 @@ const router = express.Router();
 const cloudinary = require("cloudinary").v2;
 
 // =========================================================================
-// 1. KONFIGURASI CLOUDINARY (MURNI STRING)
+// 1. KONFIGURASI CLOUDINARY
 // =========================================================================
 cloudinary.config({
   cloud_name: "ddoyolkdi",
@@ -12,14 +12,12 @@ cloudinary.config({
 });
 
 // =========================================================================
-// 2. ROUTE PRESENSI ABSEN (TIAP AKUN SESUAI ID NYATA)
+// 2. ROUTE PRESENSI ABSEN (FIX WAKTU REAL WIB / JAKARTA)
 // =========================================================================
 router.post("/absen", async (req, res) => {
   console.log("=== [START] REQUEST ABSEN BASE64 MASUK DARI FLUTTER ===");
 
   const { user_id, jenis_sholat, jenis, lokasi, foto_base64 } = req.body;
-
-  // Konversi string ID dari Flutter jadi Integer murni biar MySQL gak bingung
   const finalUserId = parseInt(user_id) || 1;
   const sholatDipilih = jenis || jenis_sholat || "Wajib";
 
@@ -27,9 +25,7 @@ router.post("/absen", async (req, res) => {
     let imageUrl = "-";
 
     if (foto_base64) {
-      console.log(
-        `-> Mencoba upload foto ke Cloudinary untuk User ID: ${finalUserId}...`,
-      );
+      console.log(`-> Mencoba upload foto ke Cloudinary...`);
       try {
         const cleanBase64 = foto_base64.replace(/\s/g, "");
         const formatBase64 = `data:image/jpeg;base64,${cleanBase64}`;
@@ -45,19 +41,51 @@ router.post("/absen", async (req, res) => {
         console.error("-> [GAGAL CLOUDINARY]:", cloudErr.message);
         imageUrl = "-";
       }
-    } else {
-      console.log("-> [WARNING] Tidak ada string foto_base64 yang diterima!");
     }
 
+    // === RACIKAN WAKTU SAKTI (PAKSA KE ASIA/JAKARTA) ===
+    const optionsDate = {
+      timeZone: "Asia/Jakarta",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    };
+    const optionsTime = {
+      timeZone: "Asia/Jakarta",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hour12: false,
+    };
+
+    // Hasil format: "YYYY-MM-DD"
+    const jktDateRaw = new Date()
+      .toLocaleDateString("zh-Hans-CN", optionsDate)
+      .replace(/\//g, "-");
+    // Hasil format: "HH:MM:SS"
+    const jktTime = new Date().toLocaleTimeString("en-US", optionsTime);
+
+    console.log(
+      `-> Waktu Lokal Jakarta Terdeteksi -> Tanggal: ${jktDateRaw}, Jam: ${jktTime}`,
+    );
     console.log(
       `-> Menyimpan data absen ke DB untuk User ID: ${finalUserId}...`,
     );
+
+    // Ganti CURRENT_DATE & CURRENT_TIME pake tanda tanya (?) agar diisi waktu Jakarta murni
     const sql =
-      "INSERT INTO presensi (user_id, jenis_sholat, lokasi, foto, tanggal, waktu) VALUES (?, ?, ?, ?, CURRENT_DATE, CURRENT_TIME)";
+      "INSERT INTO presensi (user_id, jenis_sholat, lokasi, foto, tanggal, waktu) VALUES (?, ?, ?, ?, ?, ?)";
 
     const runQuery = global.db
       .promise()
-      .query(sql, [finalUserId, sholatDipilih, lokasi || "-", imageUrl]);
+      .query(sql, [
+        finalUserId,
+        sholatDipilih,
+        lokasi || "-",
+        imageUrl,
+        jktDateRaw,
+        jktTime,
+      ]);
 
     const timeout = new Promise((_, reject) =>
       setTimeout(
@@ -74,31 +102,29 @@ router.post("/absen", async (req, res) => {
     );
     return res.status(201).json({
       status: "success",
-      message: "Presensi berhasil disimpan via Base64!",
+      message: "Presensi berhasil disimpan dengan Waktu Indonesia Barat!",
       url: imageUrl,
     });
   } catch (err) {
     console.error("=== [ERROR ROUTE ABSEN BACKEND] ==:", err.message);
     return res.status(500).json({
       status: "error",
-      message: "Backend gagal memproses data absen base64!",
+      message: "Backend gagal memproses data absen!",
       error: err.message,
     });
   }
 });
 
 // =========================================================================
-// 3. ROUTE AMBIL RIWAYAT (PRIVAT: TIAP USER CUMA BISA LIHAT PUNYA SENDIRI)
+// 3. ROUTE AMBIL RIWAYAT (PRIVAT)
 // =========================================================================
 router.get("/riwayat/:user_id", async (req, res) => {
-  // Amankan parameter ID, paksa ubah string jadi Integer murni
   const finalUserId = parseInt(req.params.user_id) || 1;
   console.log(
     `=== [GET] TARIK DATA RIWAYAT PRIVAT KHUSUS USER ID: ${finalUserId} ===`,
   );
 
   try {
-    // Kuncian filter murni berdasarkan user_id akun masing-masing
     const sql =
       "SELECT * FROM presensi WHERE user_id = ? ORDER BY tanggal DESC, waktu DESC";
     const [rows] = await global.db.promise().query(sql, [finalUserId]);
