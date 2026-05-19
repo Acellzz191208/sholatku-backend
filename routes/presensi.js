@@ -1,60 +1,49 @@
 const express = require("express");
 const router = express.Router();
-const multer = require("multer");
 const cloudinary = require("cloudinary").v2;
-const db = require("../config/db"); // Menggunakan db.js bawaan lu
-const auth = require("../middleware/authMiddleware"); // Tetep dipasang buat /riwayat
+const db = require("../config/db");
+const auth = require("../middleware/authMiddleware");
 
-// ==========================================
-// KONFIGURASI CLOUDINARY (HARDCODED)
-// ==========================================
+// SANGAT PENTING: Set limit gede di level router biar teks gambar Base64 gak ditolak Express
+router.use(express.json({ limit: "50mb" }));
+router.use(express.urlencoded({ limit: "50mb", extended: true }));
+
+// Konfigurasi Cloudinary tetep hardcoded aman
 cloudinary.config({
   cloud_name: "ddoyolkdi",
   api_key: "651664152591689",
   api_secret: "Sg9f3HOfL-iIepM9A_G1rFfC1OQ",
 });
 
-// Pake memoryStorage biar file foto disimpen di RAM sementara (Anti-Error 502)
-const storage = multer.memoryStorage();
-const upload = multer({ storage: storage });
-
 // ==========================================
-// 1. API INPUT ABSEN
+// 1. API INPUT ABSEN (MURNI JSON BASE64, TANPA MULTER)
 // ==========================================
-router.post("/absen", upload.single("foto"), async (req, res) => {
-  const { user_id, jenis_sholat, lokasi } = req.body;
+router.post("/absen", async (req, res) => {
+  // Kita terima teks foto (Base64) langsung dari body JSON biasa
+  const { user_id, jenis_sholat, lokasi, foto } = req.body;
 
   try {
-    // Jalur pengaman: Kalau user_id dari Flutter kosong, kasih nilai default "1" biar DB gak nolak
     const finalUserId = user_id || "1";
     let imageUrl = "-";
 
-    // Proses upload ke Cloudinary jika ada file foto dari HP
-    if (req.file) {
-      console.log("-> Memulai upload foto dari RAM ke Cloudinary...");
+    // Jika ada string foto Base64 yang dikirim dari Flutter
+    if (foto && foto !== "-") {
+      console.log("-> Menerima string Base64, mencoba upload ke Cloudinary...");
 
-      const uploadFromBuffer = () => {
-        return new Promise((resolve, reject) => {
-          let cld_upload_stream = cloudinary.uploader.upload_stream(
-            { folder: "sholatku_presensi" },
-            (error, result) => {
-              if (result) resolve(result);
-              else reject(error);
-            },
-          );
-          cld_upload_stream.end(req.file.buffer);
-        });
-      };
+      // Upload langsung pake string data Base64 bawaan Cloudinary SDK
+      const uploadRes = await cloudinary.uploader.upload(
+        `data:image/jpeg;base64,${foto}`,
+        { folder: "sholatku_presensi" },
+      );
 
-      const uploadRes = await uploadFromBuffer();
       imageUrl = uploadRes.secure_url;
-      console.log("-> Upload sukses! URL Gambar:", imageUrl);
+      console.log("-> Upload sukses! URL Cloudinary:", imageUrl);
     }
 
-    const tanggal = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
-    const waktu = new Date().toLocaleTimeString("it-IT"); // HH:mm:ss
+    const tanggal = new Date().toISOString().split("T")[0];
+    const waktu = new Date().toLocaleTimeString("it-IT");
 
-    // KARENA db.js LU UDAH .promise(), DI SINI LANGSUNG db.query(...) AJA BIAR GAK CRASH!
+    // Masukin data ke MySQL pake db bawaan lu yang udah berbentuk .promise()
     await db.query(
       "INSERT INTO presensi (user_id, jenis_sholat, tanggal, waktu, lokasi, foto) VALUES (?, ?, ?, ?, ?, ?)",
       [
@@ -67,11 +56,9 @@ router.post("/absen", upload.single("foto"), async (req, res) => {
       ],
     );
 
-    res
-      .status(201)
-      .json({ message: "Absen berhasil tersimpan di Cloudinary & DB!" });
+    res.status(201).json({ message: "Absen sukses pake trik Base64!" });
   } catch (err) {
-    console.error("-> ERROR PADA ROUTE ABSEN:", err.message);
+    console.error("-> ERROR PADA ROUTE ABSEN BASE64:", err.message);
     res.status(500).json({ error: err.message });
   }
 });
@@ -82,7 +69,6 @@ router.post("/absen", upload.single("foto"), async (req, res) => {
 router.get("/riwayat", auth, async (req, res) => {
   const userId = req.user.id;
   try {
-    // Langsung db.query tanpa .promise() ganda
     const [rows] = await db.query(
       "SELECT * FROM presensi WHERE user_id = ? ORDER BY id DESC",
       [userId],
