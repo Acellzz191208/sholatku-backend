@@ -1,6 +1,5 @@
 const express = require("express");
 const router = express.Router();
-const multer = require("multer");
 const cloudinary = require("cloudinary").v2;
 
 // 1. KONFIGURASI CLOUDINARY (HARDCODED AMAN)
@@ -10,54 +9,48 @@ cloudinary.config({
   api_secret: "Sg9f3HOfL-iIepM9A_G1rFfC1OQ",
 });
 
-// Gunakan memoryStorage biar gak crash nulis storage di Railway
-const storage = multer.memoryStorage();
-const upload = multer({ storage: storage });
+// NOTE: Multer storage dihapus dari route ini karena kita kirim lewat req.body JSON teks biasa!
 
-// 2. ROUTE PRESENSI ABSEN (ANTI-TIMEOUT & ANTI-HANG)
-router.post("/absen", upload.single("foto"), async (req, res) => {
-  console.log("=== [START] REQUEST ABSEN MASUK DARI FLUTTER ===");
+// 2. ROUTE PRESENSI ABSEN (VERSI JSON BASE64 - ANTI 502)
+router.post("/absen", async (req, res) => {
+  console.log("=== [START] REQUEST ABSEN BASE64 MASUK DARI FLUTTER ===");
 
-  const { user_id, jenis_sholat, jenis, lokasi } = req.body;
+  // Ambil data teks dan string foto_base64 langsung dari req.body
+  const { user_id, jenis_sholat, jenis, lokasi, foto_base64 } = req.body;
   const finalUserId = user_id || "1";
   const sholatDipilih = jenis || jenis_sholat || "Wajib";
 
   try {
     let imageUrl = "-";
 
-    // Jika ada file foto yang dikirim dari Flutter
-    if (req.file) {
-      console.log("-> Sedang mengupload foto buffer RAM ke Cloudinary...");
+    // Jika ada data string base64 foto yang dikirim dari Flutter
+    if (foto_base64) {
+      console.log(
+        "-> Mendeteksi string Base64, mencoba tembak ke Cloudinary...",
+      );
       try {
-        const uploadFromBuffer = () => {
-          return new Promise((resolve, reject) => {
-            const stream = cloudinary.uploader.upload_stream(
-              { folder: "sholatku_presensi" },
-              (error, result) => {
-                if (error) return reject(error);
-                resolve(result);
-              },
-            );
-            stream.end(req.file.buffer);
-          });
-        };
+        // Cloudinary otomatis bisa membaca string base64 dengan ditambahkan prefix data URI
+        const formatBase64 = `data:image/jpeg;base64,${foto_base64}`;
 
-        const uploadRes = await uploadFromBuffer();
+        const uploadRes = await cloudinary.uploader.upload(formatBase64, {
+          folder: "sholatku_presensi",
+        });
+
         imageUrl = uploadRes.secure_url;
-        console.log("-> Foto berhasil diupload ke Cloudinary:", imageUrl);
+        console.log("-> [SUKSES CLOUDINARY] Link URL:", imageUrl);
       } catch (cloudErr) {
-        console.error("-> GAGAL UPLOAD CLOUDINARY:", cloudErr.message);
-        // Jangan biarkan crash, set default "-" agar proses tetep jalan
-        imageUrl = "-";
+        console.error("-> [GAGAL CLOUDINARY]:", cloudErr.message);
+        imageUrl = "-"; // Set default biar proses ke database tetep lanjut
       }
+    } else {
+      console.log("-> [WARNING] Tidak ada string foto_base64 yang diterima!");
     }
 
     console.log("-> Mempersiapkan query SQL ke MySQL...");
     const sql =
       "INSERT INTO presensi (user_id, jenis_sholat, lokasi, foto, tanggal, waktu) VALUES (?, ?, ?, ?, CURRENT_DATE, CURRENT_TIME)";
 
-    // KUNCI AMAN: Bungkus query database dengan Promise Race (Timeout Maksimal 5 Detik)
-    // Jika database macet/koneksi mati, dia bakal langsung melempar error, BUKAN DIAM SAJA SAMPAI 502!
+    // Proteksi balapan timeout biar backend ga nge-hang kalau database putus
     const runQuery = global.db
       .promise()
       .query(sql, [finalUserId, sholatDipilih, lokasi || "-", imageUrl]);
@@ -70,22 +63,22 @@ router.post("/absen", upload.single("foto"), async (req, res) => {
       ),
     );
 
-    // Balapan: Mana yang duluan selesai, query database atau timeout 5 detik?
+    // Balapan antara query ke DB vs timeout 5 detik
     await Promise.race([runQuery, timeout]);
 
-    console.log("=== [SUKSES] DATA BERHASIL MASUK KE DB ===");
+    console.log("=== [SUKSES TOTAL] DATA TERSIMPAN DI DB ===");
     return res.status(201).json({
       status: "success",
-      message: "Presensi berhasil disimpan ke Cloudinary & DB!",
+      message: "Presensi berhasil disimpan via Base64!",
       url: imageUrl,
     });
   } catch (err) {
-    console.error("=== [ERROR ROUTE ABSEN] ==:", err.message);
+    console.error("=== [ERROR ROUTE ABSEN BACKEND] ==:", err.message);
 
-    // Kirim response status 500 yang jelas ke Flutter biar gak memicu 502 Bad Gateway
+    // Kirim balikan 500 terstruktur biar ga memicu 502 di proxy Railway
     return res.status(500).json({
       status: "error",
-      message: "Backend gagal memproses data absen!",
+      message: "Backend gagal memproses data absen base64!",
       error: err.message,
     });
   }
