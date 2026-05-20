@@ -72,7 +72,6 @@ router.post("/absen", async (req, res) => {
       `-> Menyimpan data absen ke DB untuk User ID: ${finalUserId}...`,
     );
 
-    // Ganti CURRENT_DATE & CURRENT_TIME pake tanda tanya (?) agar diisi waktu Jakarta murni
     const sql =
       "INSERT INTO presensi (user_id, jenis_sholat, lokasi, foto, tanggal, waktu) VALUES (?, ?, ?, ?, ?, ?)";
 
@@ -116,7 +115,7 @@ router.post("/absen", async (req, res) => {
 });
 
 // =========================================================================
-// 3. ROUTE AMBIL RIWAYAT (PRIVAT)
+// 3. ROUTE AMBIL RIWAYAT PRIVAT
 // =========================================================================
 router.get("/riwayat/:user_id", async (req, res) => {
   const finalUserId = parseInt(req.params.user_id) || 1;
@@ -143,6 +142,42 @@ router.get("/riwayat/:user_id", async (req, res) => {
       message: "Gagal mengambil data riwayat presensi!",
       error: err.message,
     });
+  }
+});
+
+// =========================================================================
+// 4. ROUTE AMBIL ABSEN HARI INI (UNTUK BERANDA)
+// =========================================================================
+router.get("/hari-ini/:user_id", async (req, res) => {
+  const finalUserId = parseInt(req.params.user_id) || 1;
+  console.log(
+    `=== [GET] TARIK DATA ABSEN HARI INI USER ID: ${finalUserId} ===`,
+  );
+
+  try {
+    const optionsDate = {
+      timeZone: "Asia/Jakarta",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    };
+    const todayJkt = new Date()
+      .toLocaleDateString("zh-Hans-CN", optionsDate)
+      .replace(/\//g, "-");
+
+    const sql =
+      "SELECT * FROM presensi WHERE user_id = ? AND tanggal = ? ORDER BY waktu DESC";
+    const [rows] = await global.db
+      .promise()
+      .query(sql, [finalUserId, todayJkt]);
+
+    return res.status(200).json({
+      status: "success",
+      data: rows,
+    });
+  } catch (err) {
+    console.error("=== [ERROR GET HARI INI] ==:", err.message);
+    return res.status(500).json({ status: "error", message: err.message });
   }
 });
 

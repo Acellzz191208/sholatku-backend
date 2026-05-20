@@ -6,9 +6,6 @@ require("dotenv").config();
 app.use(express.json({ limit: "50mb" }));
 app.use(express.urlencoded({ limit: "50mb", extended: true }));
 
-// =========================================================================
-// 1. DATABASE CONNECTION SETUP (Sesuai gambar lu: berada di folder config)
-// =========================================================================
 const db = require("./config/db");
 
 // Daftarkan ke global.db sebagai objek tiruan agar .promise() di auth.js dan presensi.js tidak crash
